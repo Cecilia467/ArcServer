@@ -152,4 +152,4 @@ plugins/
 ```
 
 插件管理命令：`/plugins`、`/luaplugin reload`。事件监听与命令注册 API 见 README 的
-Lua Plugin System 章节。
+「Lua 插件系统」章节。
