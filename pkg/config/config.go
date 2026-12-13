@@ -26,6 +26,7 @@ type ServerConfig struct {
 
 	OnlineMode  bool
 	WhiteList   bool
+	AuthEnabled bool
 	AllowFlight bool
 	Hardcore    bool
 	PvP         bool
@@ -60,6 +61,7 @@ func DefaultConfig() *ServerConfig {
 		SpawnProtection: 16,
 		OnlineMode:      false,
 		WhiteList:       false,
+		AuthEnabled:     true,
 		AllowFlight:     false,
 		Hardcore:        false,
 		PvP:             true,
@@ -167,6 +169,9 @@ func Load(path string) (*ServerConfig, error) {
 		case "white-list":
 			cfg.WhiteList = parseBool(value)
 			logger.Debug("Config.Load", "key", key, "value", cfg.WhiteList)
+		case "auth-enabled":
+			cfg.AuthEnabled = parseBool(value)
+			logger.Debug("Config.Load", "key", key, "value", cfg.AuthEnabled)
 		case "allow-flight":
 			cfg.AllowFlight = parseBool(value)
 			logger.Debug("Config.Load", "key", key, "value", cfg.AllowFlight)
@@ -241,6 +246,7 @@ func (c *ServerConfig) Save(path string) error {
 		fmt.Sprintf("spawn-protection=%d", c.SpawnProtection),
 		fmt.Sprintf("online-mode=%t", c.OnlineMode),
 		fmt.Sprintf("white-list=%t", c.WhiteList),
+		fmt.Sprintf("auth-enabled=%t", c.AuthEnabled),
 		fmt.Sprintf("allow-flight=%t", c.AllowFlight),
 		fmt.Sprintf("hardcore=%t", c.Hardcore),
 		fmt.Sprintf("pvp=%t", c.PvP),

@@ -35,6 +35,15 @@ type ServerInterface interface {
 	GetDifficulty() int
 	SetDifficulty(difficulty int)
 
+	IsWhitelistEnabled() bool
+	SetWhitelistEnabled(enabled bool)
+	AddToWhitelist(name string) bool
+	RemoveFromWhitelist(name string) bool
+	ListWhitelist() []string
+	ReloadWhitelist() error
+
+	ResetPassword(name string) bool
+
 	GetSeed() int64
 
 	SetPlayerGamemode(playerName string, gamemode int)

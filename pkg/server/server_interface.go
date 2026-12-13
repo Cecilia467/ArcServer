@@ -1,8 +1,20 @@
 package server
 
 import (
+	"github.com/scaxe/scaxe-go/pkg/logger"
 	"github.com/scaxe/scaxe-go/pkg/protocol"
 )
+
+// SaveConfig persists the current configuration back to server.properties.
+func (s *Server) SaveConfig() {
+	path := s.ConfigPath
+	if path == "" {
+		path = "server.properties"
+	}
+	if err := s.Config.Save(path); err != nil {
+		logger.Warn("Failed to save server.properties", "error", err)
+	}
+}
 
 func (s *Server) BroadcastMessage(message string) {
 	textPk := protocol.NewTextPacket()
@@ -38,11 +50,25 @@ func (s *Server) GetDifficulty() int {
 }
 
 func (s *Server) SetDifficulty(difficulty int) {
+	if difficulty < 0 {
+		difficulty = 0
+	}
+	if difficulty > 3 {
+		difficulty = 3
+	}
 	s.Config.Difficulty = difficulty
+
+	s.mu.RLock()
+	for _, p := range s.PlayersByName {
+		p.Difficulty = difficulty
+	}
+	s.mu.RUnlock()
 
 	diffPk := protocol.NewSetDifficultyPacket()
 	diffPk.Difficulty = int32(difficulty)
 	s.BroadcastPacket(diffPk)
+
+	s.SaveConfig()
 }
 
 func (s *Server) GetSeed() int64 {

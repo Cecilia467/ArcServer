@@ -95,6 +95,7 @@ func main() {
 		"gamemode", cfg.Gamemode)
 
 	srv := server.NewServer(cfg)
+	srv.ConfigPath = *configPath
 
 	if err := srv.Start(); err != nil {
 		logger.Error("Failed to start server", "error", err)

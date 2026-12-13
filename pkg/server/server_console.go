@@ -57,6 +57,7 @@ func (s *Server) registerConsoleCommands() {
 	s.CommandMap.Register(defaults.NewPardonIpCommand(s))
 	s.CommandMap.Register(defaults.NewBanListCommand())
 	s.CommandMap.Register(defaults.NewWhitelistCommand(s))
+	s.CommandMap.Register(defaults.NewResetPasswordCommand(s))
 	s.CommandMap.Register(defaults.NewDefaultGamemodeCommand(s))
 
 	s.CommandMap.Register(defaults.NewEffectCommand(s))

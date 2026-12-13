@@ -1,0 +1,30 @@
+# ArcServer example configuration.
+# Copy to server.properties and adjust as needed.
+# The server rewrites this file in canonical form at every startup,
+# so unknown keys are not preserved.
+
+server-name=ArcServer
+server-port=19132
+server-ip=0.0.0.0
+max-players=20
+motd=An MCPE 0.14.3 server
+gamemode=0
+difficulty=1
+level-name=world
+level-seed=
+level-type=gorigional
+spawn-protection=16
+online-mode=false
+white-list=false
+auth-enabled=true
+allow-flight=false
+hardcore=false
+pvp=true
+view-distance=8
+debug=false
+debug-item-pickup=false
+debug-raknet=false
+debug-packet=false
+debug-level=false
+debug-entity=false
+debug-player=false

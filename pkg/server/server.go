@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/scaxe/scaxe-go/internal/version"
+	"github.com/scaxe/scaxe-go/pkg/auth"
 	"github.com/scaxe/scaxe-go/pkg/block"
 	"github.com/scaxe/scaxe-go/pkg/command"
 	"github.com/scaxe/scaxe-go/pkg/command/defaults"
@@ -36,7 +37,8 @@ const (
 type Server struct {
 	mu sync.RWMutex
 
-	Config *config.ServerConfig
+	Config     *config.ServerConfig
+	ConfigPath string
 
 	RakNet  *raknet.Server
 	Address string
@@ -62,7 +64,12 @@ type Server struct {
 
 	CommandMap *command.CommandMap
 
-	OpManager *permission.OpManager
+	OpManager        *permission.OpManager
+	WhitelistManager *permission.WhitelistManager
+
+	authMu       sync.Mutex
+	authStore    *auth.Store
+	authSessions map[string]*auth.Session
 
 	PluginManager *luapkg.PluginManager
 }
@@ -104,6 +111,13 @@ func (s *Server) Start() error {
 	if err := s.OpManager.Load(); err != nil {
 		logger.Error("Failed to load ops.json", "error", err)
 	}
+
+	s.WhitelistManager = permission.NewWhitelistManager(whitelistFile)
+	if err := s.WhitelistManager.Load(); err != nil {
+		logger.Error("Failed to load whitelist.json", "error", err)
+	}
+
+	s.initAuth()
 
 	motd := fmt.Sprintf("MCPE;%s;%d;%s;%d;%d;%d;%s;Survival",
 		s.Config.MOTD,
@@ -524,6 +538,8 @@ func (s *Server) tick() {
 		s.PluginManager.Tick(currentTick)
 	}
 
+	s.checkAuthTimeouts()
+
 	s.flushPackets()
 	scheduler.GetGlobalScheduler().MainThreadHeartbeat(currentTick)
 }
@@ -574,6 +590,7 @@ func (s *Server) UpdatePong() {
 
 func (s *Server) handlePlayerQuit(p *player.Player) {
 	username := p.Username
+	s.removeAuth(username)
 	quitEvt := event.NewPlayerQuitEvent(username, p.GetEntityID(), username+" left the game", "disconnected")
 	event.Call(quitEvt)
 
@@ -618,6 +635,13 @@ func (s *Server) handlePacket(session *raknet.Session, data []byte) {
 	}
 
 	packetID := data[0]
+
+	// MCPE clients wrap most game packets in a compressed BatchPacket (0x92).
+	if packetID == protocol.IDBatch {
+		s.handleBatchPacket(p, data[1:])
+		return
+	}
+
 	pkt := protocol.GetPacket(packetID)
 	if pkt == nil {
 		logger.Debug("Unknown packet", "id", fmt.Sprintf("0x%02x", packetID), "from", addr)
@@ -630,6 +654,56 @@ func (s *Server) handlePacket(session *raknet.Session, data []byte) {
 	if err := pkt.Decode(stream); err != nil {
 		logger.Error("Failed to decode packet", "packet", pkt.Name(), "error", err)
 		return
+	}
+
+	s.dispatchPacket(p, pkt)
+}
+
+// handleBatchPacket decompresses an incoming 0x92 batch and dispatches every
+// contained packet.
+func (s *Server) handleBatchPacket(p *player.Player, payload []byte) {
+	batch := protocol.NewBatchPacket()
+	stream := protocol.NewBinaryStreamFromBytes(payload)
+	if err := batch.Decode(stream); err != nil {
+		logger.Error("Failed to decode batch packet", "error", err, "from", p.GetAddress())
+		return
+	}
+
+	raw, err := batch.Decompress()
+	if err != nil {
+		logger.Error("Failed to decompress batch packet", "error", err, "from", p.GetAddress())
+		return
+	}
+
+	packets, err := protocol.DecodePackets(raw)
+	if err != nil {
+		logger.Error("Failed to decode batched packets", "error", err, "from", p.GetAddress())
+		return
+	}
+
+	for _, pkt := range packets {
+		s.dispatchPacket(p, pkt)
+	}
+}
+
+// dispatchPacket applies the login gate and routes one decoded game packet.
+func (s *Server) dispatchPacket(p *player.Player, pkt protocol.DataPacket) {
+	logger.PacketIn(pkt.Name(), p.GetAddress(), "id", fmt.Sprintf("0x%02x", pkt.ID()))
+
+	if s.needsAuth(p) {
+		switch pkt.(type) {
+		case *protocol.TextPacket, *protocol.RequestChunkRadiusPacket:
+			// Chat is used to enter the password, and the initial chunk radius
+			// request must still be served while the player is frozen.
+		default:
+			if _, ok := pkt.(*protocol.MovePlayerPacket); ok {
+				s.revertPlayerPosition(p)
+			}
+			if session := s.authSession(p.Username); session != nil && session.ShouldHint() {
+				p.SendMessage("§c[登录] 请先完成登录验证，然后才能移动或交互。")
+			}
+			return
+		}
 	}
 
 	switch pk := pkt.(type) {
@@ -714,9 +788,17 @@ func (s *Server) handleLogin(p *player.Player, pkt *protocol.LoginPacket) {
 		return
 	}
 
+	if s.Config.WhiteList && !s.WhitelistManager.IsWhitelisted(pkt.Username) {
+		logger.Warn("Kicking non-whitelisted player", "player", pkt.Username, "address", p.GetAddress())
+		p.Kick("disconnectionScreen.notAllowed", false)
+		return
+	}
+
 	p.HandleLogin(pkt.Username, pkt.ClientUUID, pkt.SkinID, pkt.SkinData, pkt.Protocol)
 	p.ClientID = uint64(pkt.ClientID)
 	p.SetGamemode(s.Config.Gamemode)
+	p.Difficulty = s.Config.Difficulty
+	s.beginAuth(p)
 
 	if s.OpManager.IsOp(pkt.Username, pkt.ClientID) {
 		p.SetOp(true)
@@ -792,7 +874,7 @@ func (s *Server) handleLogin(p *player.Player, pkt *protocol.LoginPacket) {
 	batchPackets = append(batchPackets, setSpawn)
 
 	setDiff := protocol.NewSetDifficultyPacket()
-	setDiff.Difficulty = 1
+	setDiff.Difficulty = int32(s.Config.Difficulty)
 	batchPackets = append(batchPackets, setDiff)
 
 	setHealth := protocol.NewSetHealthPacket()
@@ -830,6 +912,11 @@ func (s *Server) handleText(p *player.Player, pkt *protocol.TextPacket) {
 	}
 
 	if pkt.Message == "" {
+		return
+	}
+
+	if s.needsAuth(p) {
+		s.handleAuthInput(p, pkt.Message)
 		return
 	}
 
@@ -934,6 +1021,8 @@ func (s *Server) tryFirstSpawn(p *player.Player) {
 	welcome.TextType = protocol.TextTypeRaw
 	welcome.Message = fmt.Sprintf("§aWelcome to %s!", s.Config.ServerName)
 	s.sendPacket(p, welcome)
+
+	s.promptAuth(p)
 
 	p.Spawned = true
 	p.LoadingChunks = false
